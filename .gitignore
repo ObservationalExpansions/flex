@@ -13,5 +13,6 @@ TODO
 
 build/
 
-examples/
+examples/*
+!examples/CovarianceCalculation.ipynb
 
