@@ -14,7 +14,7 @@ authors = [
 ]
 description = "Fourier-Laguerre 2D basis function expansions."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
   "numpy>=1.17,<3.0",
   "scipy>=1.9,<2.0"
