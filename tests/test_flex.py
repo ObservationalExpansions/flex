@@ -131,6 +131,30 @@ def test_flex_total_power():
     assert np.all(totalm >= 0)
 
 
+@pytest.mark.parametrize("newaxis", [False, True])
+def test_flex_chunked_matches_single_chunk(newaxis):
+    rscl = 1.2
+    mmax = 3
+    nmax = 5
+    R = np.linspace(0.1, 4.0, 17)
+    phi = np.linspace(0.0, 2 * np.pi, R.size, endpoint=False)
+    mass = np.linspace(0.5, 1.5, R.size)
+
+    chunked = flex.FLEX(
+        rscl, mmax, nmax, R, phi, mass=mass, newaxis=newaxis, chunk_size=4
+    )
+    single_chunk = flex.FLEX(
+        rscl, mmax, nmax, R, phi, mass=mass, newaxis=newaxis, chunk_size=R.size
+    )
+
+    np.testing.assert_allclose(chunked.coscoefs, single_chunk.coscoefs)
+    np.testing.assert_allclose(chunked.sincoefs, single_chunk.sincoefs)
+
+    chunked.laguerre_reconstruction(R, phi)
+    single_chunk.laguerre_reconstruction(R, phi)
+    np.testing.assert_allclose(chunked.reconstruction, single_chunk.reconstruction)
+
+
 def test_flex_reconstruction_peak_amplitude():
     rscl = 1.0
     mmax = 2
