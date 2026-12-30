@@ -136,7 +136,7 @@ def test_laguerre_covariance_matches_numpy_covariance():
     phi = np.array([0.1, 0.7, 1.8, 2.6])
     mass = np.array([1.0, 2.0, 0.5, 1.5])
     velocity = np.array([3.0, 1.0, 2.0, 4.0])
-    F = flex.FLEX(1.0, 2, 3, R, phi, mass, velocity)
+    F = flex.FLEX(1.0, 2, 3, R, phi, mass, velocity, chunk_size=2)
 
     coscovariance, sincovariance = F.laguerre_covariance()
 

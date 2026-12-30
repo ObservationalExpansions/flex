@@ -246,25 +246,37 @@ class FLEX:
         if self.R.size < 2:
             raise ValueError("At least two particles are required to calculate covariance.")
 
-        G_j = self._G_n(self.R, np.arange(0, self.nmax, 1), self.rscl)
-
         nmvals = self._n_m()
-        mrange = np.arange(0, self.mmax + 1, 1)
-        cosm = nmvals[:, np.newaxis] * np.cos(mrange[:, np.newaxis] * self.phi)
-        sinm = nmvals[:, np.newaxis] * np.sin(mrange[:, np.newaxis] * self.phi)
-        weights = self.mass * self.velocity
+        mrange = np.arange(self.mmax + 1)
+        nrange = np.arange(self.nmax)
+        cos_sum = np.zeros((self.mmax + 1, self.nmax))
+        sin_sum = np.zeros_like(cos_sum)
+        cos_products = np.zeros((self.mmax + 1, self.nmax, self.nmax))
+        sin_products = np.zeros_like(cos_products)
 
-        cos_terms = cosm[:, np.newaxis, :] * G_j[np.newaxis, :, :] * weights
-        sin_terms = sinm[:, np.newaxis, :] * G_j[np.newaxis, :, :] * weights
-        cos_centered = cos_terms - np.mean(cos_terms, axis=2, keepdims=True)
-        sin_centered = sin_terms - np.mean(sin_terms, axis=2, keepdims=True)
+        for start in range(0, self.R.size, self.chunk_size):
+            stop = min(start + self.chunk_size, self.R.size)
+            radial = self._G_n(self.R[start:stop], nrange, self.rscl)
+            angles = self.phi[start:stop]
+            weights = self.mass if np.isscalar(self.mass) else self.mass[start:stop]
+            velocity = self.velocity if np.isscalar(self.velocity) else self.velocity[start:stop]
+            weights = weights * velocity
+            cosm = nmvals[:, None] * np.cos(mrange[:, None] * angles)
+            sinm = nmvals[:, None] * np.sin(mrange[:, None] * angles)
+            cos_terms = cosm[:, None, :] * radial[None, :, :] * weights
+            sin_terms = sinm[:, None, :] * radial[None, :, :] * weights
+            cos_sum += np.sum(cos_terms, axis=2)
+            sin_sum += np.sum(sin_terms, axis=2)
+            cos_products += np.einsum('mni,mji->mnj', cos_terms, cos_terms)
+            sin_products += np.einsum('mni,mji->mnj', sin_terms, sin_terms)
 
-        self.coscovariance = np.einsum(
-            'mni,mji->mnj', cos_centered, cos_centered
-        ) / (self.R.size - 1)
-        self.sincovariance = np.einsum(
-            'mni,mji->mnj', sin_centered, sin_centered
-        ) / (self.R.size - 1)
+        count = self.R.size
+        self.coscovariance = (
+            cos_products - np.einsum('mn,mj->mnj', cos_sum, cos_sum) / count
+        ) / (count - 1)
+        self.sincovariance = (
+            sin_products - np.einsum('mn,mj->mnj', sin_sum, sin_sum) / count
+        ) / (count - 1)
         return self.coscovariance, self.sincovariance
 
     def laguerre_reconstruction(self, rr, pp):
