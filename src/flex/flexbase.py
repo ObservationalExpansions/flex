@@ -76,7 +76,8 @@ class FLEX:
         reconstruction (array-like): Laguerre reconstruction result.
     """
 
-    def __init__(self, rscl, mmax, nmax, R, phi, mass=1., velocity=1., newaxis=False):
+    def __init__(self, rscl, mmax, nmax, R, phi, mass=1., velocity=1., newaxis=False,
+                 chunk_size=65536):
         """
         Initialize the LaguerreAmplitudes instance with parameters.
 
@@ -98,6 +99,8 @@ class FLEX:
             raise ValueError("mmax must be a non-negative integer.")
         if not isinstance(nmax, Integral) or isinstance(nmax, bool) or nmax < 0:
             raise ValueError("nmax must be a non-negative integer.")
+        if not isinstance(chunk_size, Integral) or isinstance(chunk_size, bool) or chunk_size < 1:
+            raise ValueError("chunk_size must be a positive integer.")
         if not isinstance(R, (np.ndarray, list, tuple)):
             raise ValueError("R must be an array-like structure.")
         if not isinstance(phi, (np.ndarray, list, tuple)):
@@ -122,6 +125,7 @@ class FLEX:
         self.phi      = phi
         self.mass     = mass
         self.velocity = velocity
+        self.chunk_size = int(chunk_size)
 
         # run the amplitude calculation
         if newaxis:
@@ -179,22 +183,7 @@ class FLEX:
             tuple: Tuple containing the cosine and sine amplitudes.
         """
 
-        G_j = self._G_n(self.R, np.arange(0, self.nmax, 1), self.rscl)
-
-        nmvals = self._n_m()
-        mrange = np.arange(0, self.mmax + 1, 1)
-        cosm = nmvals[:, np.newaxis] * np.cos(mrange[:, np.newaxis] * self.phi)
-        sinm = nmvals[:, np.newaxis] * np.sin(mrange[:, np.newaxis] * self.phi)
-
-        # broadcast to sum values
-        self.coscoefs = np.nansum(
-            cosm[:, np.newaxis, :] * G_j[np.newaxis, :, :] * self.mass * self.velocity,
-            axis=2,
-        )
-        self.sincoefs = np.nansum(
-            sinm[:, np.newaxis, :] * G_j[np.newaxis, :, :] * self.mass * self.velocity,
-            axis=2,
-        )
+        self._calculate_amplitudes(ignore_nan=True)
 
 
     def laguerre_amplitudes(self):
@@ -205,21 +194,40 @@ class FLEX:
             none. Attributes are added containing the cosine and sine amplitudes.
         """
 
-        G_j = self._G_n(self.R, np.arange(0, self.nmax, 1), self.rscl)
+        self._calculate_amplitudes(ignore_nan=False)
 
+    def _calculate_amplitudes(self, ignore_nan):
+        """Accumulate coefficients in bounded pixel blocks."""
+        mrange = np.arange(self.mmax + 1)
+        nrange = np.arange(self.nmax)
         nmvals = self._n_m()
-        mrange = np.arange(0, self.mmax + 1, 1)
-        cosm = nmvals[:, np.newaxis] * np.cos(mrange[:, np.newaxis] * self.phi)
-        sinm = nmvals[:, np.newaxis] * np.sin(mrange[:, np.newaxis] * self.phi)
+        coscoefs = np.zeros((self.mmax + 1, self.nmax))
+        sincoefs = np.zeros_like(coscoefs)
 
-        if np.isscalar(self.mass) and np.isscalar(self.velocity):
-            scale = self.mass * self.velocity  # scalar
-            self.coscoefs = scale * np.einsum('mn,jn->mj', cosm, G_j)
-            self.sincoefs = scale * np.einsum('mn,jn->mj', sinm, G_j)   
-        else:
-            # vector case
-            self.coscoefs = np.einsum('mn,jn,n->mj', cosm, G_j, self.mass * self.velocity)
-            self.sincoefs = np.einsum('mn,jn,n->mj', sinm, G_j, self.mass * self.velocity)
+        for start in range(0, self.R.size, self.chunk_size):
+            stop = min(start + self.chunk_size, self.R.size)
+            radial = self._G_n(self.R[start:stop], nrange, self.rscl)
+            angles = self.phi[start:stop]
+            cosm = nmvals[:, None] * np.cos(mrange[:, None] * angles)
+            sinm = nmvals[:, None] * np.sin(mrange[:, None] * angles)
+
+            mass = self.mass if np.isscalar(self.mass) else self.mass[start:stop]
+            velocity = self.velocity if np.isscalar(self.velocity) else self.velocity[start:stop]
+            weights = mass * velocity
+            if ignore_nan:
+                # Match the historical newaxis path, which ignored NaNs per coefficient.
+                coscoefs += np.nansum(cosm[:, None, :] * radial[None, :, :] * weights, axis=2)
+                sincoefs += np.nansum(sinm[:, None, :] * radial[None, :, :] * weights, axis=2)
+            else:
+                if np.isscalar(weights):
+                    coscoefs += weights * np.einsum('mk,nk->mn', cosm, radial)
+                    sincoefs += weights * np.einsum('mk,nk->mn', sinm, radial)
+                else:
+                    coscoefs += np.einsum('mk,nk,k->mn', cosm, radial, weights)
+                    sincoefs += np.einsum('mk,nk,k->mn', sinm, radial, weights)
+
+        self.coscoefs = coscoefs
+        self.sincoefs = sincoefs
 
     def laguerre_covariance(self):
         """Calculate covariance across Laguerre orders for each harmonic.
@@ -277,13 +285,17 @@ class FLEX:
         if pp.shape != rr.shape:
             raise ValueError("pp must have the same shape as rr.")
 
-        G_j = self._G_n(rr, np.arange(0, self.nmax, 1), self.rscl)
-
         mrange = np.arange(0, self.mmax + 1, 1)
-        cosm = np.cos(mrange[:, np.newaxis] * pp)
-        sinm = np.sin(mrange[:, np.newaxis] * pp)
+        reconstruction = np.empty(rr.size)
+        nrange = np.arange(self.nmax)
+        for start in range(0, rr.size, self.chunk_size):
+            stop = min(start + self.chunk_size, rr.size)
+            radial = self._G_n(rr[start:stop], nrange, self.rscl)
+            angles = pp[start:stop]
+            cosm = np.cos(mrange[:, None] * angles)
+            sinm = np.sin(mrange[:, None] * angles)
+            cos_reconstruction = np.einsum('mn,mk,nk->k', self.coscoefs, cosm, radial)
+            sin_reconstruction = np.einsum('mn,mk,nk->k', self.sincoefs, sinm, radial)
+            reconstruction[start:stop] = 0.5 * (cos_reconstruction + sin_reconstruction)
 
-        cos_reconstruction = np.einsum('mn,mi,ni->i', self.coscoefs, cosm, G_j)
-        sin_reconstruction = np.einsum('mn,mi,ni->i', self.sincoefs, sinm, G_j)
-
-        self.reconstruction = 0.5 * (cos_reconstruction + sin_reconstruction)
+        self.reconstruction = reconstruction
