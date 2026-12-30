@@ -87,6 +87,12 @@ def test_flex_accepts_zero_dimensional_array_scalars():
     assert F.velocity == 2.0
 
 
+@pytest.mark.parametrize("chunk_size", [0, -1, 1.5, True])
+def test_flex_rejects_non_positive_integer_chunk_size(chunk_size):
+    with pytest.raises(ValueError, match="chunk_size must be a positive integer"):
+        flex.FLEX(1.0, 1, 2, [0.1], [0.0], chunk_size=chunk_size)
+
+
 @pytest.mark.parametrize(
     "R, phi, mass, velocity",
     [
