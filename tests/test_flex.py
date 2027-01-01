@@ -177,6 +177,31 @@ def test_laguerre_covariance_requires_two_particles():
 
     with pytest.raises(ValueError, match="At least two particles"):
         F.laguerre_covariance()
+
+
+@pytest.mark.parametrize("chunk_size", [2, 20])
+def test_laguerre_covariance_skips_non_finite_particles(chunk_size):
+    R = np.array([0.2, 0.5, 0.9, 1.4, 1.8])
+    phi = np.array([0.1, 0.7, 1.8, 2.6, 3.0])
+    mass = np.array([1.0, np.nan, 0.5, 1.5, 2.0])
+
+    masked = flex.FLEX(1.0, 2, 3, R, phi, mass=mass, chunk_size=chunk_size)
+    filtered = flex.FLEX(1.0, 2, 3, R[np.isfinite(mass)], phi[np.isfinite(mass)],
+                         mass=mass[np.isfinite(mass)], chunk_size=chunk_size)
+
+    masked_cos, masked_sin = masked.laguerre_covariance()
+    filtered_cos, filtered_sin = filtered.laguerre_covariance()
+    np.testing.assert_allclose(masked_cos, filtered_cos)
+    np.testing.assert_allclose(masked_sin, filtered_sin)
+
+
+def test_laguerre_covariance_requires_two_finite_particles():
+    F = flex.FLEX(1.0, 1, 2, [0.2, 0.3], [0.1, 0.2], mass=[np.nan, 1.0])
+
+    with pytest.raises(ValueError, match="At least two finite particles"):
+        F.laguerre_covariance()
+
+
 @pytest.mark.parametrize("newaxis", [False, True])
 def test_flex_chunked_matches_single_chunk(newaxis):
     rscl = 1.2
@@ -212,18 +237,20 @@ def test_flex_chunked_nan_handling(chunk_size, newaxis):
     F = flex.FLEX(
         1.0, 1, 2, R, phi, mass, velocity, newaxis=newaxis, chunk_size=chunk_size
     )
+    other_mode = flex.FLEX(
+        1.0, 1, 2, R, phi, mass, velocity, newaxis=not newaxis,
+        chunk_size=chunk_size,
+    )
+    valid = np.isfinite(R) & np.isfinite(phi) & np.isfinite(mass) & np.isfinite(velocity)
+    filtered = flex.FLEX(
+        1.0, 1, 2, R[valid], phi[valid], mass[valid], velocity[valid],
+        chunk_size=chunk_size,
+    )
 
-    if newaxis:
-        expected_cos = np.array([
-            [4 + 12 / np.e, 4 * np.sqrt(2)],
-            [8, 8 * np.sqrt(2)],
-        ]) / np.pi
-        expected_sin = np.array([[0, 0], [24 / np.e, 0]]) / np.pi
-    else:
-        expected_cos = expected_sin = np.full((2, 2), np.nan)
-
-    np.testing.assert_allclose(F.coscoefs, expected_cos, atol=1e-14)
-    np.testing.assert_allclose(F.sincoefs, expected_sin, atol=1e-14)
+    np.testing.assert_allclose(F.coscoefs, filtered.coscoefs, atol=1e-14)
+    np.testing.assert_allclose(F.sincoefs, filtered.sincoefs, atol=1e-14)
+    np.testing.assert_array_equal(F.coscoefs, other_mode.coscoefs)
+    np.testing.assert_array_equal(F.sincoefs, other_mode.sincoefs)
 
 
 def test_flex_reconstruction_peak_amplitude():

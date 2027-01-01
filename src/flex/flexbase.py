@@ -183,7 +183,7 @@ class FLEX:
             tuple: Tuple containing the cosine and sine amplitudes.
         """
 
-        self._calculate_amplitudes(ignore_nan=True)
+        self._calculate_amplitudes()
 
 
     def laguerre_amplitudes(self):
@@ -194,10 +194,10 @@ class FLEX:
             none. Attributes are added containing the cosine and sine amplitudes.
         """
 
-        self._calculate_amplitudes(ignore_nan=False)
+        self._calculate_amplitudes()
 
-    def _calculate_amplitudes(self, ignore_nan):
-        """Accumulate coefficients in bounded pixel blocks."""
+    def _calculate_amplitudes(self):
+        """Accumulate coefficients in bounded blocks, skipping invalid samples."""
         mrange = np.arange(self.mmax + 1)
         nrange = np.arange(self.nmax)
         nmvals = self._n_m()
@@ -208,23 +208,25 @@ class FLEX:
             stop = min(start + self.chunk_size, self.R.size)
             radial = self._G_n(self.R[start:stop], nrange, self.rscl)
             angles = self.phi[start:stop]
-            cosm = nmvals[:, None] * np.cos(mrange[:, None] * angles)
-            sinm = nmvals[:, None] * np.sin(mrange[:, None] * angles)
-
             mass = self.mass if np.isscalar(self.mass) else self.mass[start:stop]
             velocity = self.velocity if np.isscalar(self.velocity) else self.velocity[start:stop]
             weights = mass * velocity
-            if ignore_nan:
-                # Match the historical newaxis path, which ignored NaNs per coefficient.
-                coscoefs += np.nansum(cosm[:, None, :] * radial[None, :, :] * weights, axis=2)
-                sincoefs += np.nansum(sinm[:, None, :] * radial[None, :, :] * weights, axis=2)
-            else:
-                if np.isscalar(weights):
-                    coscoefs += weights * np.einsum('mk,nk->mn', cosm, radial)
-                    sincoefs += weights * np.einsum('mk,nk->mn', sinm, radial)
-                else:
-                    coscoefs += np.einsum('mk,nk,k->mn', cosm, radial, weights)
-                    sincoefs += np.einsum('mk,nk,k->mn', sinm, radial, weights)
+            weights = np.broadcast_to(weights, (stop - start,))
+            valid = (
+                np.isfinite(angles)
+                & np.isfinite(weights)
+                & np.all(np.isfinite(radial), axis=0)
+            )
+            if not np.any(valid):
+                continue
+
+            angles = angles[valid]
+            weights = weights[valid]
+            radial = radial[:, valid]
+            cosm = nmvals[:, None] * np.cos(mrange[:, None] * angles)
+            sinm = nmvals[:, None] * np.sin(mrange[:, None] * angles)
+            coscoefs += np.einsum('mk,nk,k->mn', cosm, radial, weights)
+            sincoefs += np.einsum('mk,nk,k->mn', sinm, radial, weights)
 
         self.coscoefs = coscoefs
         self.sincoefs = sincoefs
@@ -232,8 +234,8 @@ class FLEX:
     def laguerre_covariance(self):
         """Calculate covariance across Laguerre orders for each harmonic.
 
-        Each particle is treated as one observation. Its contribution includes
-        the same mass and velocity factors used by :meth:`laguerre_amplitudes`.
+        Each finite particle is treated as one observation. Particles with a
+        non-finite radius, angle, mass, velocity, or basis value are skipped.
         Cosine and sine terms are handled separately.
 
         Returns:
@@ -241,7 +243,7 @@ class FLEX:
             have axes ordered as ``(m, n, n)``.
 
         Raises:
-            ValueError: If fewer than two particles are available.
+            ValueError: If fewer than two finite particles are available.
         """
         if self.R.size < 2:
             raise ValueError("At least two particles are required to calculate covariance.")
@@ -253,6 +255,7 @@ class FLEX:
         sin_sum = np.zeros_like(cos_sum)
         cos_products = np.zeros((self.mmax + 1, self.nmax, self.nmax))
         sin_products = np.zeros_like(cos_products)
+        count = 0
 
         for start in range(0, self.R.size, self.chunk_size):
             stop = min(start + self.chunk_size, self.R.size)
@@ -261,6 +264,19 @@ class FLEX:
             weights = self.mass if np.isscalar(self.mass) else self.mass[start:stop]
             velocity = self.velocity if np.isscalar(self.velocity) else self.velocity[start:stop]
             weights = weights * velocity
+            weights = np.broadcast_to(weights, (stop - start,))
+            valid = (
+                np.isfinite(angles)
+                & np.isfinite(weights)
+                & np.all(np.isfinite(radial), axis=0)
+            )
+            if not np.any(valid):
+                continue
+
+            angles = angles[valid]
+            weights = weights[valid]
+            radial = radial[:, valid]
+            count += angles.size
             cosm = nmvals[:, None] * np.cos(mrange[:, None] * angles)
             sinm = nmvals[:, None] * np.sin(mrange[:, None] * angles)
             cos_terms = cosm[:, None, :] * radial[None, :, :] * weights
@@ -270,7 +286,8 @@ class FLEX:
             cos_products += np.einsum('mni,mji->mnj', cos_terms, cos_terms)
             sin_products += np.einsum('mni,mji->mnj', sin_terms, sin_terms)
 
-        count = self.R.size
+        if count < 2:
+            raise ValueError("At least two finite particles are required to calculate covariance.")
         self.coscovariance = (
             cos_products - np.einsum('mn,mj->mnj', cos_sum, cos_sum) / count
         ) / (count - 1)
