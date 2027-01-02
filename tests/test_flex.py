@@ -202,6 +202,20 @@ def test_laguerre_covariance_requires_two_finite_particles():
         F.laguerre_covariance()
 
 
+def test_laguerre_covariance_continues_past_all_invalid_chunk():
+    R = np.array([0.2, 0.5, 0.9, 1.4, 1.8])
+    phi = np.array([0.1, 0.7, 1.8, 2.6, 3.0])
+    mass = np.array([np.nan, np.nan, 0.5, 1.5, 2.0])
+
+    chunked = flex.FLEX(1.0, 2, 3, R, phi, mass=mass, chunk_size=2)
+    filtered = flex.FLEX(1.0, 2, 3, R[2:], phi[2:], mass=mass[2:], chunk_size=2)
+
+    chunked_cos, chunked_sin = chunked.laguerre_covariance()
+    filtered_cos, filtered_sin = filtered.laguerre_covariance()
+    np.testing.assert_allclose(chunked_cos, filtered_cos)
+    np.testing.assert_allclose(chunked_sin, filtered_sin)
+
+
 @pytest.mark.parametrize("newaxis", [False, True])
 def test_flex_chunked_matches_single_chunk(newaxis):
     rscl = 1.2
