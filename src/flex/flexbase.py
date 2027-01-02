@@ -266,7 +266,8 @@ class FLEX:
             weights = weights * velocity
             weights = np.broadcast_to(weights, (stop - start,))
             valid = (
-                np.isfinite(angles)
+                np.isfinite(self.R[start:stop])
+                & np.isfinite(angles)
                 & np.isfinite(weights)
                 & np.all(np.isfinite(radial), axis=0)
             )
