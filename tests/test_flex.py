@@ -216,6 +216,20 @@ def test_laguerre_covariance_continues_past_all_invalid_chunk():
     np.testing.assert_allclose(chunked_sin, filtered_sin)
 
 
+def test_laguerre_covariance_skips_non_finite_radius():
+    R = np.array([0.2, np.nan, 0.9, 1.4, 1.8])
+    phi = np.array([0.1, 0.7, 1.8, 2.6, 3.0])
+    valid = np.isfinite(R)
+
+    with_invalid = flex.FLEX(1.0, 2, 3, R, phi, chunk_size=2)
+    filtered = flex.FLEX(1.0, 2, 3, R[valid], phi[valid], chunk_size=2)
+
+    invalid_cos, invalid_sin = with_invalid.laguerre_covariance()
+    filtered_cos, filtered_sin = filtered.laguerre_covariance()
+    np.testing.assert_allclose(invalid_cos, filtered_cos)
+    np.testing.assert_allclose(invalid_sin, filtered_sin)
+
+
 @pytest.mark.parametrize("newaxis", [False, True])
 def test_flex_chunked_matches_single_chunk(newaxis):
     rscl = 1.2
